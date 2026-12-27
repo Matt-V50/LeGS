@@ -37,6 +37,38 @@ from utils.rl_utils import get_metric_score, get_gaussians_state_for_rl
 from utils.general_utils import cosine_annealing
 
 
+class Timer:
+    """Training-time split of the repro protocol (same as the DRK / 3DGS forks of Matt-V50): render = forward + loss +
+    backward, optim = optimizer step + densification / pruning + RL reward and policy update (the spans of the official training_statistics); CUDA events, synchronised every iteration."""
+    def __init__(self):
+        self._iter_start = torch.cuda.Event(enable_timing = True)
+        self._iter_end = torch.cuda.Event(enable_timing = True)
+        self._optim_start = torch.cuda.Event(enable_timing = True)
+        self._optim_end = torch.cuda.Event(enable_timing = True)
+        self.total_render_time = 0.0
+        self.total_optim_time = 0.0
+
+    def iter_start(self):
+        self._iter_start.record()
+
+    def iter_end(self):
+        self._iter_end.record()
+        torch.cuda.synchronize()
+        self.total_render_time += self._iter_start.elapsed_time(self._iter_end) / 1e3
+
+    def optim_start(self):
+        self._optim_start.record()
+
+    def optim_end(self):
+        self._optim_end.record()
+        torch.cuda.synchronize()
+        self.total_optim_time += self._optim_start.elapsed_time(self._optim_end) / 1e3
+
+    @property
+    def metrics(self):
+        return {"train_times": self.total_render_time + self.total_optim_time,
+                "train_render_times": self.total_render_time, "train_optimal_times": self.total_optim_time}
+
 def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoint_iterations, checkpoint, debug_from, websockets, rl_controller_path=None):
     if saving_iterations[-1] != opt.iterations:
         saving_iterations.append(opt.iterations)
@@ -106,6 +138,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     my_viewpoint_stack = scene.getTrainCameras().copy()
     camlist = None
 
+    timer = Timer()
     for iteration in range(first_iter, opt.iterations + 1):
         densify_executed = False
         reward_executed = False
@@ -120,6 +153,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
                 network_gui_ws.latest_result = net_image_bytes = memoryview((torch.clamp(net_image, min=0, max=1.0) * 255).byte().permute(1, 2, 0).contiguous().cpu().numpy())
 
         iter_start.record()
+        timer.iter_start()
         
         gaussians.update_learning_rate(iteration)
 
@@ -163,6 +197,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
         event_backward.record()
 
         iter_end.record()
+        timer.iter_end()
 
         with torch.no_grad():
             # Progress bar
@@ -175,7 +210,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
 
             iter_time = iter_start.elapsed_time(iter_end)
             # Log and save
-            training_report(tb_writer, iteration, Ll1, loss, l1_loss, iter_time, testing_iterations, scene, render_fastgs, (pipe, background, opt.mult))
+            # training_report(tb_writer, iteration, Ll1, loss, l1_loss, iter_time, testing_iterations, scene, render_fastgs, (pipe, background, opt.mult))
             if (iteration in saving_iterations):
                 print("\n[ITER {}] Saving Gaussians to {}".format(iteration, dataset.model_path))
                 scene.save(iteration)
@@ -183,6 +218,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
             
             event_log_save.record()
             optim_start.record()
+            timer.optim_start()
 
             # Optimization step
             if iteration < opt.iterations:
@@ -302,6 +338,7 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
 
         # record time
         optim_end.record()
+        timer.optim_end()
         torch.cuda.synchronize()
         optim_time = optim_start.elapsed_time(optim_end)
             
@@ -336,6 +373,9 @@ def training(dataset, opt, pipe, testing_iterations, saving_iterations, checkpoi
     
     with open(os.path.join(dataset.model_path, "training_statistics.json"), "w") as f:
         json.dump(stats_to_save, f, indent=4)
+    print(f"Gaussian number: {gaussians.get_xyz.shape[0]}")
+    with open(os.path.join(dataset.model_path, "training_time.json"), "w") as f:
+        json.dump(timer.metrics, f)
 
     
 def prepare_output_and_logger(args):    
