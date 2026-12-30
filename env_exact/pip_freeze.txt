@@ -67,3 +67,4 @@ typing_extensions @ file:///home/task_RzaU2jf7Rwecl_0/croot/typing_extensions_17
 tzdata==2026.6
 urllib3 @ file:///home/task_179070115098262/croot/urllib3_1790701181098/work
 wcwidth==0.9.6
+websockets==16.1.1
