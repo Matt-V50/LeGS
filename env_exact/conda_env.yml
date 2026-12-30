@@ -225,5 +225,4 @@ dependencies:
       - traitlets==5.16.1
       - tzdata==2026.6
       - wcwidth==0.9.6
-      - websockets==16.1.1
 prefix: /home/matt/miniconda3/envs/repro-legs

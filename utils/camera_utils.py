@@ -21,7 +21,8 @@ WARNED = False
 def sampling_cameras(my_viewpoint_stack, num_cams=10):
     ''' Randomly sample a given number of cameras from the viewpoint stack'''
 
-    loc = random.sample(range(len(my_viewpoint_stack)), num_cams)
+    # repro: Blender 8 views has fewer training cameras than num_cams (ValueError); use all of them then
+    loc = random.sample(range(len(my_viewpoint_stack)), min(num_cams, len(my_viewpoint_stack)))
     camlist = [my_viewpoint_stack[l] for l in loc]
     
     return camlist
